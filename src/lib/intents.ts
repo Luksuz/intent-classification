@@ -1,7 +1,12 @@
 import fs from 'fs/promises';
 import path from 'path';
 
-const INTENTS_FILE = path.join(process.cwd(), 'data', 'intents.json');
+// On Vercel/serverless, filesystem is read-only except /tmp
+// Use /tmp for serverless, or data/ for local development
+const isVercel = process.env.VERCEL === '1' || process.env.VERCEL_ENV;
+const INTENTS_FILE = isVercel
+  ? path.join('/tmp', 'intents.json')
+  : path.join(process.cwd(), 'data', 'intents.json');
 
 export interface IntentConfig {
   name: string;
@@ -48,11 +53,15 @@ const DEFAULT_INTENTS: IntentConfig[] = [
 ];
 
 async function ensureDataDir() {
-  const dataDir = path.join(process.cwd(), 'data');
+  if (isVercel) {
+    // On Vercel, /tmp already exists, no need to create
+    return;
+  }
+  const dataDir = path.dirname(INTENTS_FILE);
   try {
     await fs.mkdir(dataDir, { recursive: true });
   } catch (error) {
-    // Directory might already exist
+    // Directory might already exist or we're on read-only filesystem
   }
 }
 
@@ -72,29 +81,46 @@ export async function getIntents(): Promise<IntentConfig[]> {
     }
     return intents;
   } catch (error) {
-    // File doesn't exist, return defaults
+    // File doesn't exist or can't be read, return defaults
     const intents = [...DEFAULT_INTENTS, {
       name: 'invalid_intent',
       description: 'Invalid or unrecognized intent',
       examples: [],
     }];
-    await saveIntents(intents);
+    // Only try to save if not on Vercel (where writes might fail)
+    if (!isVercel) {
+      try {
+        await saveIntents(intents);
+      } catch (saveError) {
+        // Ignore save errors, just return defaults
+      }
+    }
     return intents;
   }
 }
 
 export async function saveIntents(intents: IntentConfig[]): Promise<void> {
-  await ensureDataDir();
-  // Always ensure invalid_intent exists
-  const hasInvalidIntent = intents.some((i) => i.name === 'invalid_intent');
-  if (!hasInvalidIntent) {
-    intents.push({
-      name: 'invalid_intent',
-      description: 'Invalid or unrecognized intent',
-      examples: [],
-    });
+  // On Vercel/serverless, writes are ephemeral (in /tmp) and won't persist
+  // This is fine since the client uses localStorage for persistence
+  try {
+    await ensureDataDir();
+    // Always ensure invalid_intent exists
+    const hasInvalidIntent = intents.some((i) => i.name === 'invalid_intent');
+    if (!hasInvalidIntent) {
+      intents.push({
+        name: 'invalid_intent',
+        description: 'Invalid or unrecognized intent',
+        examples: [],
+      });
+    }
+    await fs.writeFile(INTENTS_FILE, JSON.stringify(intents, null, 2), 'utf-8');
+  } catch (error) {
+    // On serverless, file writes might fail - that's okay, client uses localStorage
+    // Log but don't throw - the client will handle persistence
+    if (!isVercel) {
+      throw error; // Only throw on non-serverless if there's a real error
+    }
   }
-  await fs.writeFile(INTENTS_FILE, JSON.stringify(intents, null, 2), 'utf-8');
 }
 
 export async function addIntent(intent: IntentConfig): Promise<void> {
