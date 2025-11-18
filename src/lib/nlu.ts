@@ -36,9 +36,14 @@ export async function classifyIntent(text: string): Promise<IntentResult> {
   const intentConfigs = await getIntents();
   const intentNames = intentConfigs.map((i) => i.name);
   
-  // Build intent descriptions for the prompt
+  // Build intent descriptions for the prompt, including examples
   const intentDescriptions = intentConfigs
-    .map((i) => `- ${i.name}: ${i.description}`)
+    .map((i) => {
+      const examplesText = i.examples && i.examples.length > 0
+        ? ` (examples: ${i.examples.join(', ')})`
+        : '';
+      return `- ${i.name}: ${i.description}${examplesText}`;
+    })
     .join('\n');
 
   const INTENT_SCHEMA = createIntentSchema(intentNames);
@@ -53,11 +58,19 @@ export async function classifyIntent(text: string): Promise<IntentResult> {
 Available intents:
 ${intentDescriptions}
 
+When classifying intents:
+- Match user input to intents based on semantic similarity, not exact word matching
+- Consider variations, synonyms, and related phrases (e.g., "call wife" should match "call my wife" intent)
+- Use the examples provided for each intent as guidance for what variations are acceptable
+- If the user's input is semantically similar to an intent (even with different wording), classify it as that intent
+- Only use "invalid_intent" if the input truly doesn't match any available intent
+
 If the user's input doesn't match any of the available intents, use "invalid_intent" with a response like "I'm sorry, I don't understand that command. Please try again with a different phrase."
 
 For each classified intent, generate a natural, conversational response sentence that confirms the action. For example:
-- turn_on_lights → "Turning on the lights..."
-- set_thermostat → "Setting thermostat to 72 degrees Fahrenheit."
+- turn_on_lights → "Turning on the lights... Lights are now on."
+- set_thermostat → "Setting thermostat to 72 degrees Fahrenheit. Temperature adjusted."
+- call_my_wife → "Calling your wife... Connecting now."
 - invalid_intent → "I'm sorry, I don't understand that command. Please try again."
 
 The response should be a complete sentence suitable for text-to-speech playback.`,
